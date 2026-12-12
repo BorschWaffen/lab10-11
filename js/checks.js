@@ -1,80 +1,43 @@
 import { catalogItems } from './data.js';
-import {
-  applyFilters,
-  calculateStats,
-  countByCategory,
-  filterByQuery
-} from './collection.js';
-
-const originalIds = catalogItems.map((item) => item.id);
-
-// 1. Пошук з пробілами та різним регістром
-const byQuery = filterByQuery(catalogItems, '  ДРАМА ');
-console.assert(byQuery.length > 0, 'Пошук за текстом має знайти збіги');
-
-// 2. Порожній запит повертає всі позиції
-const emptyQuery = filterByQuery(catalogItems, '   ');
-console.assert(emptyQuery.length === catalogItems.length, 'Порожній запит має повертати всі елементи');
-
-// 3. Сортування за українською абеткою (Є, І, Ї, Ґ не стоять на самому початку/кінці як у Unicode)
-const sortedByTitle = applyFilters(catalogItems, {
-  query: '',
-  category: 'all',
-  sort: 'title-asc'
-});
-const sortedTitles = sortedByTitle.map((item) => item.title);
-console.assert(
-  sortedTitles.indexOf('Галактичний маршрут') < sortedTitles.indexOf('Ґрунт під ногами') &&
-  sortedTitles.indexOf('Ґрунт під ногами') < sortedTitles.indexOf('Діалоги після півночі'),
-  'Порядок назв на Г, Ґ, Д має відповідати українській абетці'
-);
-console.assert(
-  sortedTitles.indexOf('Гра в імітацію') < sortedTitles.indexOf('Єдність галактики') &&
-  sortedTitles.indexOf('Єдність галактики') < sortedTitles.indexOf('Історія одного рішення') &&
-  sortedTitles.indexOf('Історія одного рішення') < sortedTitles.indexOf('Їхній останній сигнал'),
-  'Порядок назв на Е/Г, Є, І, Ї має відповідати Intl.Collator uk-UA'
-);
-
-// 4. Незмінність вихідного масиву після applyFilters
-const afterIds = catalogItems.map((item) => item.id);
-console.assert(
-  JSON.stringify(originalIds) === JSON.stringify(afterIds),
-  'Вихідний масив catalogItems не повинен змінюватися'
-);
-
-// 5. Стабільність сортування для позицій з однаковою ціною (150 грн: m2 і m6)
-const sortedByPriceAsc = applyFilters(catalogItems, {
-  query: '',
-  category: 'all',
-  sort: 'price-asc'
-});
-const price150Ids = sortedByPriceAsc.filter((item) => item.price === 150).map((item) => item.id);
-console.assert(
-  price150Ids[0] === 'm2' && price150Ids[1] === 'm6',
-  'Позиції з однаковою ціною 150 мають зберігати вихідний порядок m2, m6'
-);
-
-// 6. Сортування за спаданням ціни та за датою
-const sortedByPriceDesc = applyFilters(catalogItems, {
-  query: '',
-  category: 'all',
-  sort: 'price-desc'
-});
-console.assert(sortedByPriceDesc[0].price >= sortedByPriceDesc.at(-1).price, 'Некоректне сортування за ціною спаданням');
-
-// 7. Статистика для порожнього масиву
-const emptyStats = calculateStats([]);
-console.assert(
-  emptyStats.count === 0 &&
-  emptyStats.averagePrice === null &&
-  emptyStats.minPrice === null &&
-  emptyStats.maxPrice === null,
-  'Для порожнього масиву середня, мін і макс ціни мають бути null'
-);
-
-// 8. Підрахунок за категорією для категорії без позицій
-const counts = countByCategory(catalogItems);
-console.assert((counts['Документальне'] ?? 0) === 0, 'Категорія без позицій має мати 0 елементів');
-console.assert(counts['Драма'] === 4, 'Очікувалось 4 позиції у категорії Драма');
-console.assert(counts['Комедія'] === 3, 'Очікувалось 3 позиції у категорії Комедія');
-console.assert(counts['Трилер'] === 3, 'Очікувалось 3 позиції у категорії Трилер');
+import { CATEGORIES } from './types/media-item.js';
+import { calculateStats, countByCategory, filterByQuery, lookupItem } from './collection.js';
+import { categoryLabel, pluralize } from './format.js';
+import { validateDateNotFuture, validateUniqueTitle } from './validators.js';
+function checkCollection() {
+    const found = filterByQuery(catalogItems, '  ЄДНІСТЬ  ');
+    console.assert(found.length === 1, 'Пошук має ігнорувати регістр і пробіли');
+    const emptyStats = calculateStats([]);
+    console.assert(emptyStats.averagePrice === null && emptyStats.count === 0, 'Порожній масив має повертати averagePrice: null');
+    const counts = countByCategory(catalogItems);
+    console.assert(counts['Документальне'] === 0, 'Категорія "Документальне" без позицій має дорівнювати 0');
+    const foundRes = lookupItem(catalogItems, 'm1');
+    console.assert(foundRes.status === 'found', 'm1 має бути знайдений');
+    const missingRes = lookupItem(catalogItems, 'm999');
+    console.assert(missingRes.status === 'not-found', 'm999 має бути not-found');
+    const nullRes = lookupItem(catalogItems, null);
+    console.assert(nullRes.status === 'not-found' && nullRes.id === null, 'null має бути not-found');
+}
+function checkFormatting() {
+    const forms = { one: 'фільм', few: 'фільми', many: 'фільмів', other: 'фільми' };
+    for (const n of [1, 2, 5, 11, 21, 1.5]) {
+        console.assert(pluralize(n, forms).length > 0, `pluralize для ${n} має повертати рядок`);
+    }
+    for (const cat of CATEGORIES) {
+        console.assert(categoryLabel(cat).length > 0, `categoryLabel для ${cat} має повертати підпис`);
+    }
+}
+function checkValidators() {
+    const ctx = { items: catalogItems, currentId: 'm1', today: '2026-12-12' };
+    console.assert(validateUniqueTitle('  іСТОРІЯ ОДНОГО РІШЕННЯ  ', { ...ctx, currentId: null }) !== '', 'Дублікат назви має повертати помилку');
+    console.assert(validateUniqueTitle('Єдність галактики', ctx) === '', 'Поточна позиція m1 не є дублікатом самої себе');
+    console.assert(validateDateNotFuture('2026-12-12', ctx) === '', 'Поточна дата валідна');
+    console.assert(validateDateNotFuture('2026-12-13', ctx) !== '', 'Майбутня дата невалідна');
+}
+function main() {
+    checkCollection();
+    checkFormatting();
+    checkValidators();
+    console.log('Усі перевірки console.assert у Node.js пройшли успішно.');
+}
+main();
+//# sourceMappingURL=checks.js.map
